@@ -30,8 +30,8 @@
   "vars": {
     "PUBLIC_HOST": "metrics.compassbrowser.org",
     "ADMIN_HOST": "reports-admin.compassbrowser.org",
-    "ACCESS_TEAM_DOMAIN": "",
-    "ACCESS_AUD": "",
+    "ACCESS_TEAM_DOMAIN": "grungi.cloudflareaccess.com",
+    "ACCESS_AUD": "70b81a62057571a04035e54a4ef2d711c5aa335d28e7bee5329e2d3f21440544",
     "GITHUB_REPO": "Compass-Browser/Compass",
     "PINGS_DATASET": "compass_pings",
     "ACCOUNT_ID": "66b550951ec4d0c3b461650a5cd29d1c",
@@ -62,8 +62,8 @@
       "vars": {
         "PUBLIC_HOST": "metrics-staging.compassbrowser.org",
         "ADMIN_HOST": "reports-admin-staging.compassbrowser.org",
-        "ACCESS_TEAM_DOMAIN": "",
-        "ACCESS_AUD": "",
+        "ACCESS_TEAM_DOMAIN": "grungi.cloudflareaccess.com",
+        "ACCESS_AUD": "70b81a62057571a04035e54a4ef2d711c5aa335d28e7bee5329e2d3f21440544",
         "GITHUB_REPO": "Compass-Browser/compass-reports",
         "PINGS_DATASET": "compass_pings_staging",
         "ACCOUNT_ID": "66b550951ec4d0c3b461650a5cd29d1c",
