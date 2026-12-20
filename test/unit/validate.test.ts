@@ -8,6 +8,9 @@ const client = { platform: "mac", os: "15", version: "143.0.7499.40", channel: "
 test("a ping with only allowed fields passes", () => {
   const ping = { schema: 1, type: "ping", client, crashes: 2, features: { spaces: 4, sync_enabled: true } };
   assert.equal(validate(ping, "ping"), null);
+  // Compass's own versions: a date and a build.
+  assert.equal(validate({ ...ping, client: { ...client, version: "20261128.2009" } }, "ping"), null);
+  assert.match(validate({ ...ping, client: { ...client, version: "12345678901.1" } }, "ping")!, /version: bad format/);
 });
 
 test("anything not in the schema is refused", () => {
