@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Compass reports</title>
+<style>
+  :root { color-scheme: light dark; --line: #8884; --muted: #888; --accent: #2f6fde; --warn: #c9541c; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, sans-serif; }
+  header { display: flex; gap: 16px; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 15px; margin: 0 12px 0 0; }
+  header button.tab { border: 0; background: none; padding: 6px 10px; border-radius: 6px; cursor: pointer; font: inherit; color: inherit; }
+  header button.tab[aria-selected="true"] { background: #8882; font-weight: 600; }
+  header .version { margin-left: auto; color: var(--muted); font-size: 12px; font-family: ui-monospace, monospace; }
+  main { display: grid; grid-template-columns: minmax(320px, 420px) 1fr; height: calc(100vh - 49px); }
+  main.stats { display: block; overflow: auto; padding: 16px 24px; }
+  #list { border-right: 1px solid var(--line); overflow: auto; }
+  .filters { display: flex; gap: 6px; flex-wrap: wrap; padding: 10px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: Canvas; }
+  select, input, textarea, button { font: inherit; }
+  .item { padding: 10px 12px; border-bottom: 1px solid var(--line); cursor: pointer; }
+  .item:hover { background: #8881; }
+  .item[aria-current="true"] { background: #2f6fde22; }
+  .item .meta { color: var(--muted); font-size: 12px; }
+  .item .text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pill { display: inline-block; padding: 0 6px; border-radius: 9px; font-size: 11px; background: #8883; margin-right: 4px; }
+  .pill.bug, .pill.crash { background: #d33a; color: white; }
+  .pill.idea { background: #2a8a; color: white; }
+  .pill.published { background: var(--accent); color: white; }
+  #detail { overflow: auto; padding: 16px 24px; }
+  #detail pre { white-space: pre-wrap; background: #8881; padding: 12px; border-radius: 8px; font: inherit; }
+  #detail img { max-width: 100%; border: 1px solid var(--line); border-radius: 8px; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 12px 0; }
+  .publish { border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; margin-top: 20px; }
+  .publish input[type=text], .publish textarea { width: 100%; }
+  .publish textarea { min-height: 220px; font-family: ui-monospace, monospace; font-size: 12px; }
+  button.primary { background: var(--accent); color: white; border: 0; border-radius: 6px; padding: 6px 14px; cursor: pointer; }
+  button.danger { color: #d33; }
+  table { border-collapse: collapse; margin: 8px 0 24px; }
+  th, td { padding: 4px 12px 4px 0; text-align: right; border-bottom: 1px solid var(--line); }
+  th:first-child, td:first-child { text-align: left; }
+  .warn { color: var(--warn); font-weight: 600; }
+  .muted { color: var(--muted); }
+  .empty { padding: 24px; color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Compass reports</h1>
+  <button class="tab" id="tab-reports" aria-selected="true">Reports</button>
+  <button class="tab" id="tab-stats" aria-selected="false">Analytics</button>
+  <span class="version" id="version"></span>
+</header>
+<main id="reports">
+  <section id="list">
+    <div class="filters">
+      <select id="f-type"><option value="">All</option><option value="feedback">Feedback</option><option value="crash">Crashes</option></select>
+      <select id="f-status"><option value="new">New</option><option value="published">Published</option><option value="dismissed">Dismissed</option><option value="">Any status</option></select>
+      <select id="f-platform"><option value="">All platforms</option><option>mac</option><option>windows</option><option>linux</option><option>android</option><option>ios</option></select>
+    </div>
+    <div id="items"></div>
+    <div class="row" style="padding: 0 12px"><button id="more" hidden>Older</button></div>
+  </section>
+  <section id="detail"><div class="empty">Choose a report.</div></section>
+</main>
+<main id="stats" class="stats" hidden></main>
+
+<script>
+"use strict";
+const $ = (s) => document.querySelector(s);
+const PLATFORM = { mac: "macOS", windows: "Windows", linux: "Linux", android: "Android", ios: "iOS" };
+
+function el(tag, props = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === "class") e.className = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (v === true) e.setAttribute(k, "");
+    else if (v !== false && v != null) e.setAttribute(k, v);
+  }
+  for (const k of kids.flat()) if (k != null) e.append(k instanceof Node ? k : String(k));
+  return e;
+}
+
+async function api(path, opts = {}) {
+  const r = await fetch("/admin/api/" + path, { credentials: "same-origin", ...opts,
+    headers: opts.body ? { "content-type": "application/json" } : {} });
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(body.error || r.status);
+  return body;
+}
+
+const when = (s) => new Date(s * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+
+// --- Reports ---
+
+let current = null;
+let oldest = 0;
+
+async function loadList(append = false) {
+  const q = new URLSearchParams();
+  for (const k of ["type", "status", "platform"]) if ($("#f-" + k).value) q.set(k, $("#f-" + k).value);
+  if (append && oldest) q.set("before", oldest);
+  const { reports } = await api("reports?" + q);
+  const items = $("#items");
+  if (!append) items.replaceChildren();
+  for (const r of reports) {
+    items.append(el("div", { class: "item", "data-id": r.id, onclick: () => open(r.id) },
+      el("div", {},
+        el("span", { class: "pill " + (r.type === "crash" ? "crash" : r.kind) }, r.type === "crash" ? "crash · " + r.kind : r.kind),
+        r.status !== "new" ? el("span", { class: "pill " + r.status }, r.status) : null,
+        r.has_file ? el("span", { class: "pill" }, r.type === "crash" ? "dump" : "screenshot") : null),
+      el("div", { class: "text" }, r.text || el("span", { class: "muted" }, "(no text)")),
+      el("div", { class: "meta" }, `${PLATFORM[r.platform]} ${r.os} · ${r.version} ${r.channel} · ${when(r.created_at)}`)));
+  }
+  if (reports.length) oldest = reports[reports.length - 1].created_at;
+  if (!append && !reports.length) items.append(el("div", { class: "empty" }, "Nothing here."));
+  $("#more").hidden = reports.length < 50;
+  markCurrent();
+}
+
+function markCurrent() {
+  for (const i of document.querySelectorAll(".item")) i.setAttribute("aria-current", String(i.dataset.id === current));
+}
+
+async function open(id) {
+  current = id;
+  markCurrent();
+  const { report: r } = await api("reports/" + id);
+  const d = $("#detail");
+  const system = r.system ? JSON.parse(r.system) : null;
+  const status = async (s) => { await api(`reports/${id}/status`, { method: "POST", body: JSON.stringify({ status: s }) }); await loadList(); open(id); };
+  d.replaceChildren(
+    el("h2", {}, r.type === "crash" ? `Crash in the ${r.kind} process` : r.kind === "bug" ? "Bug report" : "Idea"),
+    el("div", { class: "muted" }, `${PLATFORM[r.platform]} ${r.os} · Compass ${r.version} (${r.channel}) · ${r.language} · ${when(r.created_at)}`),
+    r.text ? el("pre", {}, r.text) : el("p", { class: "muted" }, "No text."),
+    r.contact ? el("p", {}, "Contact the user typed: ", el("strong", {}, r.contact)) : null,
+    system ? el("table", {}, Object.entries(system).map(([k, v]) => el("tr", {}, el("td", {}, k), el("td", {}, String(v))))) : null,
+    r.file_key && r.type === "feedback" ? el("img", { src: `/admin/api/reports/${id}/file`, alt: "Screenshot" }) : null,
+    r.file_key && r.type === "crash" ? el("p", {}, el("a", { href: `/admin/api/reports/${id}/file` }, `Download the ${r.file_type === "application/json" ? "diagnostic" : "minidump"}`),
+      el("span", { class: "muted" }, ` (${Math.round(r.file_size / 1024)} KB). Symbolicate it locally with the release's symbols; it's never published.`)) : null,
+    el("div", { class: "row" },
+      r.status === "new" ? el("button", { onclick: () => status("dismissed") }, "Dismiss") : null,
+      r.status === "dismissed" ? el("button", { onclick: () => status("new") }, "Back to new") : null,
+      r.issue_url ? el("a", { href: r.issue_url, target: "_blank", rel: "noopener" }, "Open the issue") : null,
+      el("button", { class: "danger", onclick: async () => {
+        if (!confirm("Delete this report and its file for good?")) return;
+        await api("reports/" + id, { method: "DELETE" }); current = null;
+        d.replaceChildren(el("div", { class: "empty" }, "Deleted.")); loadList();
+      } }, "Delete")),
+    r.status !== "published" ? publishForm(r) : null);
+}
+
+function publishForm(r) {
+  const shot = el("input", { type: "checkbox", id: "p-shot", disabled: !(r.file_key && r.type === "feedback") });
+  const sys = el("input", { type: "checkbox", id: "p-sys", disabled: !r.system });
+  const title = el("input", { type: "text" });
+  const body = el("textarea", {});
+  const labels = el("input", { type: "text" });
+  const msg = el("span", { class: "muted" });
+  async function redraft() {
+    const q = new URLSearchParams({ screenshot: shot.checked ? "1" : "0", system: sys.checked ? "1" : "0" });
+    const dr = await api(`reports/${r.id}/draft?` + q);
+    title.value = dr.title; body.value = dr.body; labels.value = dr.labels.join(", ");
+  }
+  shot.addEventListener("change", redraft);
+  sys.addEventListener("change", redraft);
+  redraft();
+  return el("div", { class: "publish" },
+    el("h3", {}, "Publish to GitHub"),
+    el("p", { class: "muted" }, "Review everything below: it becomes a public issue. The dump of a crash is never included."),
+    el("div", { class: "row" },
+      el("label", {}, shot, " Include the screenshot (as a public link)"),
+      el("label", {}, sys, " Include system info")),
+    el("p", {}, el("label", {}, "Title", title)),
+    el("p", {}, el("label", {}, "Body (Markdown)", body)),
+    el("p", {}, el("label", {}, "Labels, comma-separated", labels)),
+    el("div", { class: "row" },
+      el("button", { class: "primary", onclick: async (e) => {
+        if (!confirm("Create a public GitHub issue with this title and body?")) return;
+        e.target.disabled = true; msg.textContent = "Publishing…";
+        try {
+          await api(`reports/${r.id}/publish`, { method: "POST", body: JSON.stringify({
+            title: title.value, body: body.value, screenshot: shot.checked,
+            labels: labels.value.split(",").map((s) => s.trim()).filter(Boolean) }) });
+          await loadList(); open(r.id);
+        } catch (err) { msg.textContent = "Failed: " + err.message; e.target.disabled = false; }
+      } }, "Publish"), msg));
+}
+
+// --- Analytics ---
+
+function table(head, rows) {
+  return el("table", {}, el("tr", {}, head.map((h) => el("th", {}, h))), rows.map((r) => el("tr", {}, r.map((c) => el("td", {}, c)))));
+}
+const n = (x) => Math.round(Number(x) || 0).toLocaleString();
+const pct = (a, b) => (b ? ((100 * a) / b).toFixed(1) + "%" : "–");
+
+async function loadStats() {
+  const s = $("#stats");
+  s.replaceChildren(el("p", { class: "muted" }, "Loading…"));
+  let st;
+  try { st = await api("stats?days=30"); } catch (e) { s.replaceChildren(el("p", { class: "warn" }, "Analytics unavailable: " + e.message)); return; }
+  const platforms = [...new Set(st.daily.map((r) => r.platform))].sort();
+  const days = [...new Set(st.daily.map((r) => String(r.day).slice(0, 10)))].sort().reverse();
+  const cell = (d, p) => st.daily.find((r) => String(r.day).slice(0, 10) === d && r.platform === p);
+  const bool = ["sync_enabled", "adblock_enabled", "default_browser"];
+  const featureNames = st.features.length ? Object.keys(st.features[0]).filter((k) => !["platform", "pings", "crashes"].includes(k)) : [];
+  s.replaceChildren(
+    el("h2", {}, "Today"),
+    el("p", { class: st.today.warn ? "warn" : "" }, `${n(st.today.pings)} pings of the free plan's ${n(st.today.limit)} requests a day` +
+      (st.today.warn ? " — over 70%: consider Workers Paid before pings get refused." : ".")),
+    el("h2", {}, "Active installs a day (last 30 days)"),
+    el("p", { class: "muted" }, "Each ping is one install that day, with analytics on. Days can't be linked, so there's no count of unique users."),
+    table(["Day", ...platforms.map((p) => PLATFORM[p]), "Crashes"], days.map((d) => [d,
+      ...platforms.map((p) => n(cell(d, p)?.pings)),
+      n(platforms.reduce((a, p) => a + Number(cell(d, p)?.crashes || 0), 0))])),
+    el("h2", {}, "Versions"),
+    table(["Platform", "Version", "Channel", "Pings", "Crashes", "Crashes per ping"], st.versions.map((v) =>
+      [PLATFORM[v.platform], v.version, v.channel, n(v.pings), n(v.crashes), (Number(v.crashes) / Number(v.pings || 1)).toFixed(3)])),
+    el("h2", {}, "Features (last 30 days)"),
+    el("p", { class: "muted" }, "On/off: share of pings with it on. Others: average per ping."),
+    table(["Feature", ...st.features.map((f) => PLATFORM[f.platform])], featureNames.map((k) =>
+      [k, ...st.features.map((f) => bool.includes(k) ? pct(Number(f[k]), Number(f.pings)) : (Number(f[k]) / Number(f.pings || 1)).toFixed(2))])),
+    el("h2", {}, "Languages"),
+    table(["Language", "Pings"], st.languages.map((l) => [l.language, n(l.pings)])));
+}
+
+// --- Tabs ---
+
+function show(which) {
+  $("#tab-reports").setAttribute("aria-selected", String(which === "reports"));
+  $("#tab-stats").setAttribute("aria-selected", String(which === "stats"));
+  $("#reports").hidden = which !== "reports";
+  $("#stats").hidden = which !== "stats";
+  if (which === "stats") loadStats();
+}
+$("#tab-reports").addEventListener("click", () => show("reports"));
+$("#tab-stats").addEventListener("click", () => show("stats"));
+for (const f of ["#f-type", "#f-status", "#f-platform"]) $(f).addEventListener("change", () => loadList());
+$("#more").addEventListener("click", () => loadList(true));
+
+api("version").then((v) => {
+  $("#version").textContent = v.commit ? `${v.commit.slice(0, 10)} · sha256 ${String(v.bundle_sha256).slice(0, 12)}` : "local build";
+}).catch(() => {});
+loadList();
+</script>
+</body>
+</html>

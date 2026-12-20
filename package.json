@@ -1,0 +1,27 @@
+{
+  "name": "compass-reports",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "26.13.1"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "check": "tsc --noEmit",
+    "test": "node --test test/unit/",
+    "test:e2e": "node --test test/e2e/",
+    "dev": "node scripts/build.mjs && wrangler dev --env dev",
+    "verify": "node scripts/verify.mjs"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261109.1",
+    "@types/node": "26.6.12",
+    "esbuild": "0.28.2",
+    "typescript": "6.0.3",
+    "wrangler": "4.159.0"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true,
+    "workerd@1.20261109.1": true
+  }
+}

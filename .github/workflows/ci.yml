@@ -1,0 +1,59 @@
+# Every push and pull request: typecheck, unit and end-to-end tests, the
+# schema the Compass apps use, and that the build is reproducible.
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Typecheck
+        run: npm run check
+      - name: Unit tests
+        run: npm test
+      - name: End-to-end tests (wrangler dev)
+        run: npm run test:e2e
+
+  # The apps keep a copy of schema/v1.json (Compass:
+  # components/compass_reports/schema/v1.json) and test against it. A
+  # change here must land there too, or the server and the apps disagree on
+  # what may be sent.
+  schema:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Compare with the Compass repo's copy
+        run: |
+          url=https://raw.githubusercontent.com/Compass-Browser/Compass/main/components/compass_reports/schema/v1.json
+          if ! curl -fsSL "$url" -o /tmp/apps.json; then
+            echo "::warning::The Compass repo has no copy of the schema yet ($url)"
+            exit 0
+          fi
+          diff -u /tmp/apps.json schema/v1.json || {
+            echo "::error::schema/v1.json differs from the Compass apps' copy: update both"
+            exit 1
+          }
+
+  # Two builds from clean installs must give the same bytes.
+  reproducible:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - run: npm ci && npm run build > /tmp/first
+      - run: rm -rf node_modules dist && npm ci && npm run build > /tmp/second
+      - run: diff /tmp/first /tmp/second && cat /tmp/first

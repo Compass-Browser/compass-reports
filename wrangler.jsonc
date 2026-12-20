@@ -1,0 +1,101 @@
+{
+  // Compass reports (README.md). Deployed only by CI (.github/workflows/
+  // deploy.yml), from dist/worker.js as built and attested there.
+  "name": "compass-reports",
+  "main": "dist/worker.js",
+  "no_bundle": true,
+  "compatibility_date": "2026-11-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  // No request logs, no traces: they would hold addresses and headers.
+  "observability": { "enabled": false, "logs": { "enabled": false }, "traces": { "enabled": false } },
+  "routes": [
+    { "pattern": "metrics.compassbrowser.org", "custom_domain": true },
+    // Behind Cloudflare Access (README.md, "Setting up").
+    { "pattern": "reports-admin.compassbrowser.org", "custom_domain": true }
+  ],
+  "analytics_engine_datasets": [{ "binding": "PINGS", "dataset": "compass_pings" }],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "compass-reports",
+      // From `wrangler d1 create compass-reports` (README.md).
+      "database_id": "313a74fe-b290-4fb3-99f4-a51b5672d966",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "r2_buckets": [{ "binding": "FILES", "bucket_name": "compass-reports" }],
+  // The daily cleanup (retention.ts).
+  "triggers": { "crons": ["17 3 * * *"] },
+  "vars": {
+    "PUBLIC_HOST": "metrics.compassbrowser.org",
+    "ADMIN_HOST": "reports-admin.compassbrowser.org",
+    "ACCESS_TEAM_DOMAIN": "",
+    "ACCESS_AUD": "",
+    "GITHUB_REPO": "Compass-Browser/Compass",
+    "PINGS_DATASET": "compass_pings",
+    "ACCOUNT_ID": "66b550951ec4d0c3b461650a5cd29d1c",
+    "POW_BITS": "18"
+  },
+  // Secrets (wrangler secret put): POW_KEY, GITHUB_TOKEN, ANALYTICS_TOKEN.
+
+  "env": {
+    // The staging copy CI deploys first: its own hosts, database, bucket and
+    // dataset; issues go to the reports repo itself, not to Compass.
+    "staging": {
+      "name": "compass-reports-staging",
+      "routes": [
+        { "pattern": "metrics-staging.compassbrowser.org", "custom_domain": true },
+        { "pattern": "reports-admin-staging.compassbrowser.org", "custom_domain": true }
+      ],
+      "analytics_engine_datasets": [{ "binding": "PINGS", "dataset": "compass_pings_staging" }],
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "compass-reports-staging",
+          "database_id": "3056e3a1-0cce-413c-a4dc-d5fe5e65bfdb",
+          "migrations_dir": "migrations"
+        }
+      ],
+      "r2_buckets": [{ "binding": "FILES", "bucket_name": "compass-reports-staging" }],
+      "triggers": { "crons": ["17 3 * * *"] },
+      "vars": {
+        "PUBLIC_HOST": "metrics-staging.compassbrowser.org",
+        "ADMIN_HOST": "reports-admin-staging.compassbrowser.org",
+        "ACCESS_TEAM_DOMAIN": "",
+        "ACCESS_AUD": "",
+        "GITHUB_REPO": "Compass-Browser/compass-reports",
+        "PINGS_DATASET": "compass_pings_staging",
+        "ACCOUNT_ID": "66b550951ec4d0c3b461650a5cd29d1c",
+        "POW_BITS": "18"
+      }
+    },
+    // `npm run dev` and the end-to-end tests: local D1 and R2, a fake
+    // GitHub and SQL API (test/e2e), no Access, an easy proof of work.
+    "dev": {
+      "name": "compass-reports-dev",
+      "routes": [],
+      "workers_dev": true,
+      "analytics_engine_datasets": [{ "binding": "PINGS", "dataset": "compass_pings_dev" }],
+      "d1_databases": [
+        { "binding": "DB", "database_name": "compass-reports-dev", "database_id": "local", "migrations_dir": "migrations" }
+      ],
+      "r2_buckets": [{ "binding": "FILES", "bucket_name": "compass-reports-dev" }],
+      "triggers": { "crons": [] },
+      "vars": {
+        "PUBLIC_HOST": "127.0.0.1:8798",
+        "ADMIN_HOST": "",
+        "GITHUB_REPO": "example/repo",
+        "PINGS_DATASET": "compass_pings_dev",
+        "ACCOUNT_ID": "dev",
+        "POW_BITS": "8",
+        "POW_KEY": "ZGV2LW9ubHktcG93LWtleS1ub3QtYS1zZWNyZXQtMDAwMDA=",
+        "GITHUB_TOKEN": "dev",
+        "ANALYTICS_TOKEN": "dev",
+        "INSECURE_ADMIN_FOR_TESTS": "1",
+        "GITHUB_API": "http://127.0.0.1:8799/github",
+        "ANALYTICS_API": "http://127.0.0.1:8799/cf"
+      }
+    }
+  }
+}
