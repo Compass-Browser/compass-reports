@@ -73,6 +73,33 @@ export function featureNames(): string[] {
   return Object.keys(ping.properties.features.properties);
 }
 
+// A group of the ping beyond its features (uses, states, settings), in the
+// schema's order, nested objects flattened with dots ("panes.you"). Enums
+// are kept as blobs, counts and booleans as doubles, by position: new ones
+// go at the end.
+export interface GroupField {
+  name: string;
+  kind: "count" | "bool" | "blob";
+}
+
+export const PING_GROUPS = ["uses", "states", "settings"] as const;
+export type PingGroup = (typeof PING_GROUPS)[number];
+
+export function groupFields(group: PingGroup): GroupField[] {
+  const ping = (schema.oneOf as Node[]).find((b) => b.properties?.type?.const === "ping")!;
+  const out: GroupField[] = [];
+  const walk = (node: Node, prefix: string) => {
+    for (const [key, child] of Object.entries(resolve(node).properties as Record<string, Node>)) {
+      const n = resolve(child);
+      const name = prefix + key;
+      if (n.type === "object") walk(n, name + ".");
+      else out.push({ name, kind: Array.isArray(n.enum) ? "blob" : n.type === "boolean" ? "bool" : "count" });
+    }
+  };
+  walk(ping.properties[group], "");
+  return out;
+}
+
 export function schemaVersion(): number {
   const ping = (schema.oneOf as Node[]).find((b) => b.properties?.type?.const === "ping")!;
   return ping.properties.schema.const;

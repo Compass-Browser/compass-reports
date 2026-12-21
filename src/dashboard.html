@@ -209,7 +209,7 @@ async function loadStats() {
   const featureNames = st.features.length ? Object.keys(st.features[0]).filter((k) => !["platform", "pings", "crashes"].includes(k)) : [];
   s.replaceChildren(
     el("h2", {}, "Today"),
-    el("p", { class: st.today.warn ? "warn" : "" }, `${n(st.today.pings)} pings of the free plan's ${n(st.today.limit)} requests a day` +
+    el("p", { class: st.today.warn ? "warn" : "" }, `${n(st.today.pings)} pings, ${n(st.today.points)} data points of the free plan's ${n(st.today.limit)} a day` +
       (st.today.warn ? " — over 70%: consider Workers Paid before pings get refused." : ".")),
     el("h2", {}, "Active installs a day (last 30 days)"),
     el("p", { class: "muted" }, "Each ping is one install that day, with analytics on. Days can't be linked, so there's no count of unique users."),
@@ -223,8 +223,45 @@ async function loadStats() {
     el("p", { class: "muted" }, "On/off: share of pings with it on. Others: average per ping."),
     table(["Feature", ...st.features.map((f) => PLATFORM[f.platform])], featureNames.map((k) =>
       [k, ...st.features.map((f) => bool.includes(k) ? pct(Number(f[k]), Number(f.pings)) : (Number(f[k]) / Number(f.pings || 1)).toFixed(2))])),
+    ...groupSections(st),
     el("h2", {}, "Languages"),
     table(["Language", "Pings"], st.languages.map((l) => [l.language, n(l.pings)])));
+}
+
+// Uses, states and settings (the ping's groups): per platform, counts as an
+// average per ping that sent the group, booleans as a share of them, and
+// each enum's values.
+const GROUP_TITLE = { uses: "More features (last 30 days)", states: "Setup (last 30 days)", settings: "Settings usage (last 30 days)" };
+function groupSections(st) {
+  const out = [];
+  for (const { group, points } of st.layout || []) {
+    const platforms = [...new Set(points.flatMap((p) => (st.groups[p.index] || []).map((r) => r.platform)))].sort();
+    if (!platforms.length) continue;
+    out.push(el("h2", {}, GROUP_TITLE[group] || group));
+    const rows = [];
+    for (const p of points) {
+      const by = (pl) => (st.groups[p.index] || []).find((r) => r.platform === pl);
+      for (const d of p.doubles) {
+        rows.push([d.name, ...platforms.map((pl) => {
+          const r = by(pl);
+          if (!r) return "–";
+          return d.bool ? pct(Number(r[d.alias]), Number(r.pings)) : (Number(r[d.alias]) / Number(r.pings || 1)).toFixed(2);
+        })]);
+      }
+      for (const b of p.blobs) {
+        const values = st.groups[`${group}:${b}`] || [];
+        for (const v of [...new Set(values.map((r) => r.value))]) {
+          rows.push([`${b} = ${v || "(not sent)"}`, ...platforms.map((pl) => {
+            const total = Number(by(pl)?.pings || 0);
+            const r = values.find((x) => x.platform === pl && x.value === v);
+            return r ? pct(Number(r.pings), total) : "–";
+          })]);
+        }
+      }
+    }
+    out.push(table(["", ...platforms.map((pl) => PLATFORM[pl])], rows));
+  }
+  return out;
 }
 
 // --- Tabs ---

@@ -30,7 +30,7 @@ before(async () => {
       } else if (req.url === "/cf/accounts/dev/analytics_engine/sql") {
         sqlSeen.push(body);
         res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify({ data: body.includes("AS pings FROM") && body.includes("toDateTime") ? [{ pings: 75000 }] : [] }));
+        res.end(JSON.stringify({ data: body.includes("AS points") && body.includes("toDateTime") ? [{ points: 75000, pings: 20000 }] : [] }));
       } else {
         res.writeHead(404);
         res.end();
@@ -80,7 +80,10 @@ const admin = (path: string, init?: RequestInit) => fetch(W + "/admin/api/" + pa
 test("pings: allowed ones in, anything else out", async () => {
   const ok = await fetch(W + "/v1/ping", {
     method: "POST",
-    body: JSON.stringify({ schema: 1, type: "ping", client, crashes: 0, features: { spaces: 3, sync_enabled: true } }),
+    body: JSON.stringify({
+      schema: 1, type: "ping", client, crashes: 0, features: { spaces: 3, sync_enabled: true },
+      uses: { reader_opens: 1 }, states: { theme: "dark" }, settings: { opens: 1, panes: { ai: 1 }, changes: { ai: 2 } },
+    }),
   });
   assert.equal(ok.status, 200);
   const bad = await fetch(W + "/v1/ping", {
@@ -165,7 +168,10 @@ test("the same challenge can't be used twice", async () => {
 
 test("stats warn past 70% of the free plan", async () => {
   const s = (await (await admin("stats?days=7")).json()) as any;
-  assert.deepEqual(s.today, { pings: 75000, limit: 100000, warn: true });
+  assert.deepEqual(s.today, { pings: 20000, points: 75000, limit: 100000, warn: true });
+  // Each group's points are queried apart from the pings.
+  assert.ok(sqlSeen.some((q) => q.includes("index1 = 'settings.2'")));
+  assert.deepEqual(s.layout.map((g: any) => g.group), ["uses", "states", "settings"]);
   assert.ok(sqlSeen.every((q) => q.includes("compass_pings_dev") && q.endsWith(" FORMAT JSON")));
   assert.ok(sqlSeen.some((q) => q.includes("INTERVAL '7' DAY")));
 });

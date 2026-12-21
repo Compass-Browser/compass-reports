@@ -16,9 +16,12 @@ import dashboard from "./dashboard.html";
 import type { Env } from "./env.ts";
 import { day, fail, json, randomId, readJSON } from "./http.ts";
 import { createIssue, draft, type Report } from "./github.ts";
-import { doubleColumns } from "./ping.ts";
+import { doubleColumns, groupColumns } from "./ping.ts";
+import { PING_GROUPS } from "./validate.ts";
 
-// The free plan's daily Workers requests; the dashboard warns at 70%.
+// The free plan's daily Workers requests and Analytics Engine data points
+// (a ping is one request and one to five points); the dashboard warns at
+// 70% of the points.
 export const DAILY_REQUEST_LIMIT = 100_000;
 
 async function getReport(env: Env, id: string): Promise<Report | null> {
@@ -109,10 +112,53 @@ export function statsQueries(dataset: string, days: number, todayStart: string) 
     languages:
       `SELECT blob5 AS language, SUM(_sample_interval * double1) AS pings FROM ${dataset} ` +
       `WHERE ${since} GROUP BY language ORDER BY pings DESC LIMIT 30`,
+    // Every data point written today (a ping writes one to five): what the
+    // free plan's daily limit counts.
     today:
-      `SELECT SUM(_sample_interval) AS pings FROM ${dataset} ` +
-      `WHERE timestamp >= toDateTime('${todayStart}') AND index1 = 'ping'`,
+      `SELECT SUM(_sample_interval) AS points, SUM(if(index1 = 'ping', _sample_interval, 0)) AS pings ` +
+      `FROM ${dataset} WHERE timestamp >= toDateTime('${todayStart}')`,
+    groups: groupQueries(dataset, days),
   };
+}
+
+// Column aliases can't hold dots: "panes.you" is "panes__you" in SQL.
+const alias = (name: string) => name.replaceAll(".", "__");
+
+// The groups' data points (ping.ts): per point, sums by platform and the
+// pings it came with; per enum, how many pings had each value.
+export function groupQueries(dataset: string, days: number) {
+  const queries: { key: string; sql: string }[] = [];
+  for (const group of PING_GROUPS) {
+    for (const point of groupColumns(group)) {
+      const where = `timestamp > NOW() - INTERVAL '${days}' DAY AND index1 = '${point.index}'`;
+      const sums = point.doubles.map((d) => `SUM(_sample_interval * ${d.column}) AS ${alias(d.name)}`);
+      queries.push({
+        key: point.index,
+        sql: `SELECT blob1 AS platform, ${["SUM(_sample_interval) AS pings", ...sums].join(", ")} ` +
+          `FROM ${dataset} WHERE ${where} GROUP BY platform`,
+      });
+      for (const b of point.blobs) {
+        queries.push({
+          key: `${group}:${b.name}`,
+          sql: `SELECT blob1 AS platform, ${b.column} AS value, SUM(_sample_interval) AS pings ` +
+            `FROM ${dataset} WHERE ${where} GROUP BY platform, value ORDER BY pings DESC`,
+        });
+      }
+    }
+  }
+  return queries;
+}
+
+// What the dashboard needs to show the groups: their fields and kinds.
+export function groupLayout() {
+  return PING_GROUPS.map((group) => ({
+    group,
+    points: groupColumns(group).map((p) => ({
+      index: p.index,
+      blobs: p.blobs.map((b) => b.name),
+      doubles: p.doubles.map((d) => ({ name: d.name, alias: alias(d.name), bool: d.bool })),
+    })),
+  }));
 }
 
 async function stats(url: URL, env: Env): Promise<Response> {
@@ -121,21 +167,30 @@ async function stats(url: URL, env: Env): Promise<Response> {
   const days = Math.min(Math.max(Number(url.searchParams.get("days")) || 30, 1), 90);
   const q = statsQueries(dataset, days, `${day()} 00:00:00`);
   try {
-    const [daily, versions, features, languages, today] = await Promise.all([
+    const [daily, versions, features, languages, today, ...groupRows] = await Promise.all([
       sql(env, q.daily),
       sql(env, q.versions),
       sql(env, q.features),
       sql(env, q.languages),
       sql(env, q.today),
+      ...q.groups.map((g) => sql(env, g.sql)),
     ]);
     const pingsToday = Number(today[0]?.pings ?? 0);
+    const pointsToday = Number(today[0]?.points ?? 0);
     return json(200, {
       days,
       daily,
       versions,
       features,
       languages,
-      today: { pings: pingsToday, limit: DAILY_REQUEST_LIMIT, warn: pingsToday >= 0.7 * DAILY_REQUEST_LIMIT },
+      groups: Object.fromEntries(q.groups.map((g, i) => [g.key, groupRows[i]])),
+      layout: groupLayout(),
+      today: {
+        pings: pingsToday,
+        points: pointsToday,
+        limit: DAILY_REQUEST_LIMIT,
+        warn: pointsToday >= 0.7 * DAILY_REQUEST_LIMIT,
+      },
     });
   } catch (e) {
     return fail(502, (e as Error).message);

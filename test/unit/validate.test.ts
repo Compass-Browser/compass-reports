@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { dataPoint, doubleColumns, type Ping } from "../../src/ping.ts";
-import { featureNames, validate } from "../../src/validate.ts";
+import { dataPoint, dataPoints, doubleColumns, groupColumns, type Ping } from "../../src/ping.ts";
+import { featureNames, groupFields, validate } from "../../src/validate.ts";
 
 const client = { platform: "mac", os: "15", version: "143.0.7499.40", channel: "beta", language: "it" };
 
@@ -62,4 +62,63 @@ test("feature order is frozen", () => {
     "spaces", "profiles", "boosts", "peek_opens", "command_bar_opens", "ai_sidebar_opens",
     "split_view_opens", "little_window_opens", "translations", "sync_enabled", "adblock_enabled", "default_browser",
   ]);
+});
+
+test("uses, states and settings: valid, and refused with anything else", () => {
+  const ping = {
+    schema: 1, type: "ping", client, features: {},
+    uses: { reader_opens: 2, ai_messages: 5, drm_plays: 1 },
+    states: { ai_provider: "claude_code", theme: "dark", ai_memory: true, live_folders: 3 },
+    settings: { opens: 4, panes: { ai: 2, privacy: 1 }, changes: { ai: 3 } },
+  };
+  assert.equal(validate(ping, "ping"), null);
+  assert.match(validate({ ...ping, uses: { visited: 1 } }, "ping")!, /visited: not allowed/);
+  assert.match(validate({ ...ping, states: { ai_provider: "sk-ant-x" } }, "ping")!, /ai_provider: not allowed/);
+  assert.match(validate({ ...ping, settings: { panes: { secret: 1 } } }, "ping")!, /secret: not allowed/);
+  assert.match(validate({ ...ping, settings: { changes: { ai: "x" } } }, "ping")!, /not an integer/);
+});
+
+test("each group becomes its own data points, at most 20 doubles", () => {
+  const p: Ping = {
+    client, features: {},
+    uses: { reader_opens: 2, mcp_calls: 7 },
+    states: { ai_provider: "openai", theme: "light", sidebar_side: "right", god_mode: true },
+    settings: { opens: 4, panes: { you: 1, system: 2 }, changes: { system: 5 } },
+  };
+  const points = dataPoints(p);
+  const by = (index: string) => points.find((d) => d.indexes![0] === index)!;
+  assert.deepEqual(points.map((d) => d.indexes![0]), ["ping", "uses", "states", "settings", "settings.2"]);
+  for (const d of points) assert.ok(d.doubles!.length <= 20 && d.blobs!.length <= 20);
+
+  const uses = groupFields("uses").map((f) => f.name);
+  assert.equal(by("uses").doubles![uses.indexOf("reader_opens")], 2);
+  assert.equal(by("uses").doubles![uses.indexOf("mcp_calls")], 7);
+  assert.deepEqual(by("uses").blobs, ["mac", "15", "143.0.7499.40", "beta", "it"]);
+
+  assert.deepEqual(by("states").blobs!.slice(5), ["openai", "light", "right"]);
+  const stateDoubles = groupFields("states").filter((f) => f.kind !== "blob").map((f) => f.name);
+  assert.equal(by("states").doubles![stateDoubles.indexOf("god_mode")], 1);
+
+  const settings = [...by("settings").doubles!, ...by("settings.2").doubles!];
+  const names = groupFields("settings").map((f) => f.name);
+  assert.equal(settings[names.indexOf("opens")], 4);
+  assert.equal(settings[names.indexOf("panes.system")], 2);
+  assert.equal(settings[names.indexOf("changes.system")], 5);
+  assert.equal(groupColumns("settings")[1].index, "settings.2");
+
+  // A ping without the groups is one point, as before.
+  assert.equal(dataPoints({ client, features: {} }).length, 1);
+});
+
+// Positions are stored data: appending is fine, reordering is not.
+test("group order is frozen", () => {
+  assert.deepEqual(groupFields("uses").map((f) => f.name).slice(0, 12), [
+    "reader_opens", "find_opens", "tab_switcher_uses", "pip_opens", "screenshots", "text_from_image",
+    "drm_plays", "ai_messages", "command_bar_answers", "tidy_today_runs", "ai_tab_names", "mcp_calls",
+  ]);
+  assert.deepEqual(groupFields("states").map((f) => f.name).slice(0, 11), [
+    "ai_provider", "ai_memory", "mcp_enabled", "god_mode", "toolbar_shown", "translucent", "theme",
+    "sidebar_side", "auto_archive_hours", "link_routing_rules", "live_folders",
+  ]);
+  assert.equal(groupFields("settings")[0].name, "opens");
 });
