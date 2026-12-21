@@ -1,7 +1,7 @@
 // The private dashboard's API, on ADMIN_HOST behind Cloudflare Access
 // (access.ts). Only the people Access lets in reach any of it.
 //
-//   GET    /admin                                → the dashboard (dashboard.html)
+//   GET    /admin, /admin/app.js, /admin/app.css → the dashboard (dashboard/, built by scripts/build.mjs)
 //   GET    /admin/api/reports?type&status&platform&before
 //   GET    /admin/api/reports/<id>
 //   GET    /admin/api/reports/<id>/file          → the screenshot or dump
@@ -9,15 +9,16 @@
 //   POST   /admin/api/reports/<id>/status {"status": "new" | "dismissed"}
 //   POST   /admin/api/reports/<id>/publish {"title", "body", "labels", "screenshot": bool}
 //   DELETE /admin/api/reports/<id>
-//   GET    /admin/api/stats?days=30              → Analytics Engine sums
+//   GET    /admin/api/stats?days=30&platform&channel → Analytics Engine sums
 //   GET    /admin/api/version
 
-import dashboard from "./dashboard.html";
+import dashboard from "../dist/dashboard.html";
+import dashboardCss from "../dist/dashboard.css.txt";
+import dashboardJs from "../dist/dashboard.js.txt";
 import type { Env } from "./env.ts";
 import { day, fail, json, randomId, readJSON } from "./http.ts";
 import { createIssue, draft, type Report } from "./github.ts";
-import { doubleColumns, groupColumns } from "./ping.ts";
-import { PING_GROUPS } from "./validate.ts";
+import { groupLayout, parseFilter, statsQueries } from "./stats.ts";
 
 // The free plan's daily Workers requests and Analytics Engine data points
 // (a ping is one request and one to five points); the dashboard warns at
@@ -94,78 +95,12 @@ async function sql(env: Env, query: string): Promise<Record<string, unknown>[]> 
   return ((await r.json()) as { data: Record<string, unknown>[] }).data;
 }
 
-export function statsQueries(dataset: string, days: number, todayStart: string) {
-  const since = `timestamp > NOW() - INTERVAL '${days}' DAY AND index1 = 'ping'`;
-  const sums = doubleColumns()
-    .map((c) => `SUM(_sample_interval * ${c.column}) AS ${c.name}`)
-    .join(", ");
-  return {
-    daily:
-      `SELECT toStartOfInterval(timestamp, INTERVAL '1' DAY) AS day, blob1 AS platform, ` +
-      `SUM(_sample_interval * double1) AS pings, SUM(_sample_interval * double2) AS crashes ` +
-      `FROM ${dataset} WHERE ${since} GROUP BY day, platform ORDER BY day`,
-    versions:
-      `SELECT blob1 AS platform, blob3 AS version, blob4 AS channel, ` +
-      `SUM(_sample_interval * double1) AS pings, SUM(_sample_interval * double2) AS crashes ` +
-      `FROM ${dataset} WHERE ${since} GROUP BY platform, version, channel ORDER BY pings DESC LIMIT 50`,
-    features: `SELECT blob1 AS platform, ${sums} FROM ${dataset} WHERE ${since} GROUP BY platform`,
-    languages:
-      `SELECT blob5 AS language, SUM(_sample_interval * double1) AS pings FROM ${dataset} ` +
-      `WHERE ${since} GROUP BY language ORDER BY pings DESC LIMIT 30`,
-    // Every data point written today (a ping writes one to five): what the
-    // free plan's daily limit counts.
-    today:
-      `SELECT SUM(_sample_interval) AS points, SUM(if(index1 = 'ping', _sample_interval, 0)) AS pings ` +
-      `FROM ${dataset} WHERE timestamp >= toDateTime('${todayStart}')`,
-    groups: groupQueries(dataset, days),
-  };
-}
-
-// Column aliases can't hold dots: "panes.you" is "panes__you" in SQL.
-const alias = (name: string) => name.replaceAll(".", "__");
-
-// The groups' data points (ping.ts): per point, sums by platform and the
-// pings it came with; per enum, how many pings had each value.
-export function groupQueries(dataset: string, days: number) {
-  const queries: { key: string; sql: string }[] = [];
-  for (const group of PING_GROUPS) {
-    for (const point of groupColumns(group)) {
-      const where = `timestamp > NOW() - INTERVAL '${days}' DAY AND index1 = '${point.index}'`;
-      const sums = point.doubles.map((d) => `SUM(_sample_interval * ${d.column}) AS ${alias(d.name)}`);
-      queries.push({
-        key: point.index,
-        sql: `SELECT blob1 AS platform, ${["SUM(_sample_interval) AS pings", ...sums].join(", ")} ` +
-          `FROM ${dataset} WHERE ${where} GROUP BY platform`,
-      });
-      for (const b of point.blobs) {
-        queries.push({
-          key: `${group}:${b.name}`,
-          sql: `SELECT blob1 AS platform, ${b.column} AS value, SUM(_sample_interval) AS pings ` +
-            `FROM ${dataset} WHERE ${where} GROUP BY platform, value ORDER BY pings DESC`,
-        });
-      }
-    }
-  }
-  return queries;
-}
-
-// What the dashboard needs to show the groups: their fields and kinds.
-export function groupLayout() {
-  return PING_GROUPS.map((group) => ({
-    group,
-    points: groupColumns(group).map((p) => ({
-      index: p.index,
-      blobs: p.blobs.map((b) => b.name),
-      doubles: p.doubles.map((d) => ({ name: d.name, alias: alias(d.name), bool: d.bool })),
-    })),
-  }));
-}
-
 async function stats(url: URL, env: Env): Promise<Response> {
   const dataset = env.PINGS_DATASET ?? "";
   if (!/^[a-z_][a-z0-9_]{0,63}$/.test(dataset)) return fail(500, "analytics_not_configured");
   const days = Math.min(Math.max(Number(url.searchParams.get("days")) || 30, 1), 90);
-  const q = statsQueries(dataset, days, `${day()} 00:00:00`);
+  const filter = parseFilter(url);
+  const q = statsQueries(dataset, days, `${day()} 00:00:00`, filter);
   try {
     const [daily, versions, features, languages, today, ...groupRows] = await Promise.all([
       sql(env, q.daily),
@@ -179,6 +114,7 @@ async function stats(url: URL, env: Env): Promise<Response> {
     const pointsToday = Number(today[0]?.points ?? 0);
     return json(200, {
       days,
+      filter,
       daily,
       versions,
       features,
@@ -197,16 +133,30 @@ async function stats(url: URL, env: Env): Promise<Response> {
   }
 }
 
+// The page and its one script and stylesheet, all from this bundle. Inline
+// styles stay allowed: Vue and Nuxt UI set style attributes (positions,
+// sizes); scripts come only from /admin/app.js. Fonts are data: URLs.
+const DASHBOARD: Record<string, { body: string; type: string }> = {
+  "/admin": { body: dashboard, type: "text/html; charset=utf-8" },
+  "/admin/": { body: dashboard, type: "text/html; charset=utf-8" },
+  "/admin/app.js": { body: dashboardJs, type: "text/javascript; charset=utf-8" },
+  "/admin/app.css": { body: dashboardCss, type: "text/css; charset=utf-8" },
+};
+export const DASHBOARD_CSP =
+  "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src data:; " +
+  "img-src 'self' blob: data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
 export async function handleAdmin(req: Request, env: Env): Promise<Response> {
   const url = new URL(req.url);
   const path = url.pathname;
-  if (path === "/admin" || path === "/admin/") {
-    return new Response(dashboard, {
+  const page = DASHBOARD[path];
+  if (page && req.method === "GET") {
+    return new Response(page.body, {
       headers: {
-        "content-type": "text/html; charset=utf-8",
+        "content-type": page.type,
         "cache-control": "no-store",
-        "content-security-policy":
-          "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'",
+        "x-content-type-options": "nosniff",
+        "content-security-policy": DASHBOARD_CSP,
       },
     });
   }

@@ -68,11 +68,20 @@ npm run dev        # the same, by hand: http://127.0.0.1:8787/admin
 
 Node's version is pinned in `.nvmrc`.
 
+The dashboard is a Vue app in `dashboard/` (Vue Router, Nuxt UI and its
+charts), built by Vite as the first step of `npm run build`. The Worker
+serves it at `/admin`, `/admin/app.js` and `/admin/app.css` from its own
+bundle, with the Geist font and the Lucide icons inside: the page loads
+nothing from anywhere else, and its CSP allows scripts only from
+`/admin/app.js`. `npm run check` typechecks it too (vue-tsc).
+
 ## Verifying a build
 
 The build is reproducible (`scripts/build.mjs`): with the Node in `.nvmrc`
 and `npm ci`, a commit always builds to the same `dist/worker.js`, byte for
-byte. CI checks that on every push (`reproducible` in `ci.yml`).
+byte. The dashboard and every library it uses are in that file, pinned to
+exact versions with the lockfile's integrity hashes, so the hash covers them
+too. CI checks that on every push (`reproducible` in `ci.yml`).
 
 CI is the only way the Worker gets deployed (`.github/workflows/deploy.yml`).
 It builds once, records a [build provenance attestation][attest] for

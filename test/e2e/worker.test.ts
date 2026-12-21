@@ -176,9 +176,32 @@ test("stats warn past 70% of the free plan", async () => {
   assert.ok(sqlSeen.some((q) => q.includes("INTERVAL '7' DAY")));
 });
 
-test("the dashboard page", async () => {
-  const r = await fetch(W + "/admin");
-  assert.equal(r.status, 200);
-  assert.match(r.headers.get("content-security-policy") ?? "", /frame-ancestors 'none'/);
-  assert.match(await r.text(), /Publish to GitHub/);
+test("stats filters reach every query", async () => {
+  sqlSeen.length = 0;
+  const s = (await (await admin("stats?days=90&platform=ios&channel=beta")).json()) as any;
+  assert.deepEqual(s.filter, { platform: "ios", channel: "beta" });
+  const filtered = sqlSeen.filter((q) => !q.includes("toDateTime"));
+  assert.ok(filtered.length > 5);
+  assert.ok(filtered.every((q) => q.includes("blob1 = 'ios' AND blob4 = 'beta'")));
+  sqlSeen.length = 0;
+  await admin("stats?platform=x'--");
+  assert.ok(sqlSeen.every((q) => !q.includes("blob1 =")));
+});
+
+test("the dashboard: a page, one script and one stylesheet, all from the bundle", async () => {
+  const page = await fetch(W + "/admin");
+  assert.equal(page.status, 200);
+  const csp = page.headers.get("content-security-policy") ?? "";
+  assert.match(csp, /frame-ancestors 'none'/);
+  assert.match(csp, /script-src 'self';/);
+  const html = await page.text();
+  assert.match(html, /<script type="module" src="\/admin\/app.js"><\/script>/);
+  assert.match(html, /<link rel="stylesheet" href="\/admin\/app.css">/);
+  const js = await fetch(W + "/admin/app.js");
+  assert.match(js.headers.get("content-type") ?? "", /^text\/javascript/);
+  assert.match(await js.text(), /Publish to GitHub/);
+  const css = await fetch(W + "/admin/app.css");
+  assert.match(css.headers.get("content-type") ?? "", /^text\/css/);
+  // Fonts are inside the stylesheet; nothing is loaded from elsewhere.
+  assert.match(await css.text(), /url\(data:font\/woff2/);
 });

@@ -7,7 +7,7 @@
   },
   "scripts": {
     "build": "node scripts/build.mjs",
-    "check": "tsc --noEmit",
+    "check": "tsc --noEmit && vue-tsc --noEmit -p dashboard",
     "test": "node --test test/unit/",
     "test:e2e": "node --test test/e2e/",
     "dev": "node scripts/build.mjs && wrangler dev --env dev",
@@ -15,9 +15,19 @@
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261109.1",
+    "@fontsource-variable/geist": "5.3.1",
+    "@iconify-json/lucide": "1.2.168",
+    "@nuxt/ui": "4.13.3",
+    "@tanstack/charts": "1.5.1",
     "@types/node": "26.6.12",
+    "@vitejs/plugin-vue": "6.1.2",
     "esbuild": "0.28.2",
+    "tailwindcss": "4.3.5",
     "typescript": "6.0.3",
+    "vite": "8.4.5",
+    "vue": "3.5.48",
+    "vue-router": "5.7.6",
+    "vue-tsc": "3.4.4",
     "wrangler": "4.159.0"
   },
   "allowScripts": {
