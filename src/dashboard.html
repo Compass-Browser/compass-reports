@@ -16,6 +16,8 @@
   header .version { margin-left: auto; color: var(--muted); font-size: 12px; font-family: ui-monospace, monospace; }
   main { display: grid; grid-template-columns: minmax(320px, 420px) 1fr; height: calc(100vh - 49px); }
   main.stats { display: block; overflow: auto; padding: 16px 24px; }
+  /* `main`'s display would otherwise beat the hidden attribute. */
+  [hidden] { display: none !important; }
   #list { border-right: 1px solid var(--line); overflow: auto; }
   .filters { display: flex; gap: 6px; flex-wrap: wrap; padding: 10px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: Canvas; }
   select, input, textarea, button { font: inherit; }
