@@ -126,6 +126,7 @@ const publish = () => {
         <UAlert v-if="report.contact" icon="i-lucide-at-sign" color="neutral" variant="subtle" title="Contact the user typed" :description="report.contact" />
 
         <img v-if="hasShot" :src="`/admin/api/reports/${report.id}/file`" alt="Screenshot" class="rounded-lg border border-default max-w-full" />
+        <!-- external: the Worker serves the file; as a route it goes to the list. -->
         <UAlert
           v-if="report.file_key && report.type === 'crash'"
           icon="i-lucide-file-archive"
@@ -133,7 +134,7 @@ const publish = () => {
           variant="outline"
           :title="`${report.file_type === 'application/json' ? 'Diagnostic' : 'Minidump'}, ${Math.round((report.file_size ?? 0) / 1024)} KB`"
           description="Symbolicate it locally with the release's symbols. It's never published."
-          :actions="[{ label: 'Download', icon: 'i-lucide-download', to: `/admin/api/reports/${report.id}/file`, color: 'neutral', variant: 'soft' }]"
+          :actions="[{ label: 'Download', icon: 'i-lucide-download', to: `/admin/api/reports/${report.id}/file`, external: true, color: 'neutral', variant: 'soft' }]"
         />
 
         <UCard v-if="system" :ui="{ body: 'p-0 sm:p-0' }">
