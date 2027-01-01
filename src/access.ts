@@ -61,6 +61,24 @@ export async function verifyJWT(
   return claims;
 }
 
+// What a request may do: a person's, everything; a service token's, read
+// and archive only (tokenMay()).
+export type Access = "person" | "token";
+
+// accessOf tells a person's claims from a service token's. Access gives only
+// a person's an email, so anything else has the token's fewer rights.
+export function accessOf(claims: Record<string, unknown>): Access {
+  return typeof claims.email === "string" && claims.email !== "" ? "person" : "token";
+}
+
+// tokenMay says whether a service token may send |req|: it reads, and sets a
+// report's status. Publishing, deleting and anything new are for people.
+export function tokenMay(req: Request): boolean {
+  const path = new URL(req.url).pathname;
+  if (req.method === "GET") return path.startsWith("/admin/api/");
+  return req.method === "POST" && /^\/admin\/api\/reports\/[0-9a-f]{32}\/status$/.test(path);
+}
+
 // admitted says whether |req| may use the dashboard.
 export async function admitted(req: Request, env: Env): Promise<boolean> {
   if (env.INSECURE_ADMIN_FOR_TESTS === "1") return true;
@@ -74,7 +92,7 @@ export async function admitted(req: Request, env: Env): Promise<boolean> {
       iss: `https://${env.ACCESS_TEAM_DOMAIN}`,
       aud: env.ACCESS_AUD,
     });
-    return claims !== null;
+    return claims !== null && (accessOf(claims) === "person" || tokenMay(req));
   } catch {
     return false;
   }

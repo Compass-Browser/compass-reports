@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { test } from "node:test";
-import { verifyJWT } from "../../src/access.ts";
+import { accessOf, tokenMay, verifyJWT } from "../../src/access.ts";
 import { draft, type Report } from "../../src/github.ts";
 import { checkWork, leadingZeroBits, newChallenge, solves } from "../../src/pow.ts";
 import { fileError, handleReport } from "../../src/reports.ts";
@@ -163,4 +163,21 @@ test("Access JWTs: signature, audience, issuer, expiry", async () => {
   assert.equal(await verifyJWT(mk({ iss, aud: ["aud1"], exp }, "k2"), [jwk], want), null);
   const t = mk({ iss, aud: ["aud1"], exp });
   assert.equal(await verifyJWT(t.slice(0, -4) + "AAAA", [jwk], want), null);
+});
+
+test("a service token reads and archives, and no more", () => {
+  assert.equal(accessOf({ email: "me@example.org" }), "person");
+  assert.equal(accessOf({ common_name: "abc.access" }), "token");
+  assert.equal(accessOf({ email: "", common_name: "abc.access" }), "token");
+  const id = "a".repeat(32);
+  const may = (method: string, path: string) => tokenMay(new Request("https://admin.test" + path, { method }));
+  for (const path of ["reports", `reports/${id}`, `reports/${id}/file`, "stats", "version"]) {
+    assert.ok(may("GET", "/admin/api/" + path), path);
+  }
+  assert.ok(may("POST", `/admin/api/reports/${id}/status`));
+  assert.ok(!may("POST", `/admin/api/reports/${id}/publish`));
+  assert.ok(!may("DELETE", `/admin/api/reports/${id}`));
+  assert.ok(!may("DELETE", `/admin/api/reports/${id}/status`));
+  assert.ok(!may("POST", "/admin/api/reports"));
+  assert.ok(!may("GET", "/admin"));
 });

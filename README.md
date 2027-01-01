@@ -120,7 +120,10 @@ release.
    maintainers. Put the team domain and the application's AUD tag in
    `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD`, and the account ID in `ACCOUNT_ID`.
    The Worker checks Access's JWT itself as well, so the dashboard isn't
-   reachable any other way.
+   reachable any other way. For scripts, an Access service token with a
+   Service Auth policy on the same application (headers
+   `CF-Access-Client-Id` and `CF-Access-Client-Secret`): the Worker lets it
+   read reports and set their status, never publish or delete (`src/access.ts`).
 3. **Worker secrets**, for each of production and `--env staging`:
    `POW_KEY` (`openssl rand -base64 32`), `GITHUB_TOKEN` (fine-grained,
    Issues: read and write on the target repo only), `ANALYTICS_TOKEN` (an API
